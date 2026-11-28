@@ -13,6 +13,7 @@ import grpc
 
 import federated_learning_pb2 as pb
 import federated_learning_pb2_grpc as pb_grpc
+from log_client import DEFAULT_LOG_SERVER, LogClient
 
 ADDRESS = "127.0.0.1:50051"
 TASK_TIMEOUT_S = 30.0          # how long one participant may take to train one round
@@ -33,12 +34,17 @@ class Aggregator:
 
 class CoordinatorServicer(pb_grpc.CoordinatorServiceServicer):
 
-    def __init__(self, task_timeout_s: float = TASK_TIMEOUT_S):
+    def __init__(self, task_timeout_s: float = TASK_TIMEOUT_S, log_client: LogClient = None):
         self._lock = threading.Lock()                 # protects _participants and _jobs
         self._participants: dict[str, str] = {}       # "127.0.0.1:50101" -> "Participant A"
         self._jobs: dict[str, pb.TrainingJob] = {}    # "job-1" -> TrainingJob message
         self._aggregator = Aggregator()
         self._task_timeout_s = task_timeout_s
+        self._log_client = log_client                 # sends round results to the log server (optional)
+
+    def _send_log(self, event: int, **fields) -> None:
+        if self._log_client is not None:
+            self._log_client.send(event, **fields)
 
     # ------------------------------------------------------------ called by participants
 
@@ -131,14 +137,18 @@ class CoordinatorServicer(pb_grpc.CoordinatorServiceServicer):
                     if not results:
                         job.status = pb.FAILED
                         log(f"{job_id} FAILED - no participant returned a result in round {task.round}")
+                        self._send_log(pb.JOB_FINISHED, job_id=job_id, round=task.round,
+                                       local_weight=job.global_weight, message="FAILED")
                         return
                     for result in results:
                         job.results.add().CopyFrom(result)
                     finished = self._finish_round(job, results, expected=len(addresses))
         except Exception as error:  # never leave a job stuck in RUNNING
             with self._lock:
-                self._jobs[job_id].status = pb.FAILED
+                job = self._jobs[job_id]
+                job.status = pb.FAILED
             log(f"{job_id} FAILED - unexpected error: {error!r}")
+            self._send_log(pb.JOB_FINISHED, job_id=job_id, local_weight=job.global_weight, message="FAILED")
 
     def _collect_results(self, task: pb.TrainingTask, addresses: list) -> list:
         """Sends the task to all participants at the same time and keeps the valid results."""
@@ -177,18 +187,24 @@ class CoordinatorServicer(pb_grpc.CoordinatorServiceServicer):
 
     def _finish_round(self, job: pb.TrainingJob, results: list, expected: int) -> bool:
         """Aggregates one round. Returns True when the job is finished. Caller holds the lock."""
+        before = job.global_weight
         job.global_weight = self._aggregator.aggregate(results)
 
         values = " + ".join(f"{r.local_weight} x {r.num_samples}" for r in results)
         total = sum(r.num_samples for r in results)
         log(f"Aggregation round {job.current_round} ({len(results)}/{expected} participants): "
             f"({values}) / {total} -> global weight = {job.global_weight}")
+        # for the log server: global_weight = before the round, local_weight = after the round
+        self._send_log(pb.ROUND_AGGREGATED, job_id=job.job_id, round=job.current_round,
+                       global_weight=before, local_weight=job.global_weight, num_samples=total)
 
         if job.current_round < job.config.num_rounds:
             job.current_round += 1
             return False
         job.status = pb.COMPLETED
         log(f"{job.job_id} COMPLETED - final global weight = {job.global_weight}")
+        self._send_log(pb.JOB_FINISHED, job_id=job.job_id, round=job.current_round,
+                       local_weight=job.global_weight, message="COMPLETED")
         return True
 
     def _get_job(self, job_id, context) -> pb.TrainingJob:
@@ -197,9 +213,15 @@ class CoordinatorServicer(pb_grpc.CoordinatorServiceServicer):
         return self._jobs[job_id]
 
 
-def create_server(address: str = ADDRESS, task_timeout_s: float = TASK_TIMEOUT_S) -> grpc.Server:
+def create_server(address: str = ADDRESS, task_timeout_s: float = TASK_TIMEOUT_S,
+                  log_address: str = DEFAULT_LOG_SERVER) -> grpc.Server:
+    """log_address=None turns logging to the log server off."""
+    log_client = None
+    if log_address:
+        log_client = LogClient(log_address, source="Coordinator", language="Python",
+                               warn=lambda message: log(f"WARN: {message}"))
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-    pb_grpc.add_CoordinatorServiceServicer_to_server(CoordinatorServicer(task_timeout_s), server)
+    pb_grpc.add_CoordinatorServiceServicer_to_server(CoordinatorServicer(task_timeout_s, log_client), server)
     server.add_insecure_port(address)
     return server
 
@@ -207,7 +229,8 @@ def create_server(address: str = ADDRESS, task_timeout_s: float = TASK_TIMEOUT_S
 def serve() -> None:
     server = create_server()
     server.start()
-    log(f"Coordinator Service started on {ADDRESS} - waiting for requests (Ctrl+C to stop)")
+    log(f"Coordinator Service started on {ADDRESS}, sending logs to {DEFAULT_LOG_SERVER} "
+        f"- waiting for requests (Ctrl+C to stop)")
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:

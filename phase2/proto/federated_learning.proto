@@ -29,6 +29,13 @@ service ParticipantService {
   rpc SendTrainingTask    (TrainingTaskRequest)        returns (TrainingResult);
 }
 
+// Runs in the log server (Python). Participants and the coordinator send log entries;
+// the management client asks for a report of how much training happened and improved.
+service LogService {
+  rpc SendLog             (LogEntry)                   returns (LogAck);
+  rpc GetTrainingReport   (TrainingReportRequest)      returns (TrainingReport);
+}
+
 
 enum JobStatus {
   JOB_STATUS_UNSPECIFIED = 0;
@@ -113,4 +120,72 @@ message StartTrainingReply {
 // GetTrainingStatus
 message TrainingStatusRequest {
   string job_id = 1;
+}
+
+
+// ======================================================== logging
+
+enum LogEvent {
+  LOG_EVENT_UNSPECIFIED  = 0;
+  PARTICIPANT_REGISTERED = 1;   // sent by a participant
+  TRAINING_DONE          = 2;   // sent by a participant after each round it trained
+  ROUND_AGGREGATED       = 3;   // sent by the coordinator after aggregating a round
+  JOB_FINISHED           = 4;   // sent by the coordinator when a job is COMPLETED or FAILED
+}
+
+message LogEntry {
+  string   source         = 1;   // "Participant A", "Coordinator", ...
+  string   source_address = 2;   // participant address (host:port)
+  string   language       = 3;   // "Node.js", "Python", "Java"
+  LogEvent event          = 4;
+  string   job_id         = 5;
+  int32    round          = 6;
+  double   global_weight  = 7;   // TRAINING_DONE: weight received / ROUND_AGGREGATED: weight before the round
+  double   local_weight   = 8;   // TRAINING_DONE: result of local training / ROUND_AGGREGATED: new global weight
+  int32    num_samples    = 9;
+  double   duration_ms    = 10;  // how long the local training took
+  string   message        = 11;  // free text, e.g. "COMPLETED"
+  int64    timestamp_ms   = 12;  // filled in by the log server when empty
+}
+
+message LogAck {
+  bool stored = 1;
+}
+
+message TrainingReportRequest {
+  string job_id = 1;             // empty = report about all jobs
+}
+
+message RoundSummary {
+  int32  round                = 1;
+  double global_weight_before = 2;
+  double global_weight_after  = 3;
+  double change               = 4;   // after - before: how much this round moved the model
+  int32  participants         = 5;   // how many participants trained in this round
+}
+
+message ParticipantSummary {
+  string name              = 1;
+  string address           = 2;
+  string language          = 3;
+  int32  rounds_trained    = 4;
+  int64  samples_processed = 5;
+  double avg_training_ms   = 6;
+  double last_local_weight = 7;
+  double avg_update        = 8;      // average |local weight - global weight received|
+}
+
+message JobReport {
+  string                      job_id              = 1;
+  string                      status              = 2;
+  double                      final_global_weight = 3;
+  repeated RoundSummary       rounds              = 4;
+  repeated ParticipantSummary participants        = 5;
+}
+
+message TrainingReport {
+  int32              total_log_entries       = 1;
+  int32              total_trainings         = 2;
+  int64              total_samples_processed = 3;
+  repeated JobReport jobs                    = 4;
 }

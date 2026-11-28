@@ -360,3 +360,124 @@ class ParticipantService:
             timeout,
             metadata,
             _registered_method=True)
+
+
+class LogServiceStub:
+    """Runs in the log server (Python). Participants and the coordinator send log entries;
+    the management client asks for a report of how much training happened and improved.
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.SendLog = channel.unary_unary(
+                '/sscfederated.LogService/SendLog',
+                request_serializer=federated__learning__pb2.LogEntry.SerializeToString,
+                response_deserializer=federated__learning__pb2.LogAck.FromString,
+                _registered_method=True)
+        self.GetTrainingReport = channel.unary_unary(
+                '/sscfederated.LogService/GetTrainingReport',
+                request_serializer=federated__learning__pb2.TrainingReportRequest.SerializeToString,
+                response_deserializer=federated__learning__pb2.TrainingReport.FromString,
+                _registered_method=True)
+
+
+class LogServiceServicer:
+    """Runs in the log server (Python). Participants and the coordinator send log entries;
+    the management client asks for a report of how much training happened and improved.
+    """
+
+    def SendLog(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetTrainingReport(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_LogServiceServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'SendLog': grpc.unary_unary_rpc_method_handler(
+                    servicer.SendLog,
+                    request_deserializer=federated__learning__pb2.LogEntry.FromString,
+                    response_serializer=federated__learning__pb2.LogAck.SerializeToString,
+            ),
+            'GetTrainingReport': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTrainingReport,
+                    request_deserializer=federated__learning__pb2.TrainingReportRequest.FromString,
+                    response_serializer=federated__learning__pb2.TrainingReport.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'sscfederated.LogService', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('sscfederated.LogService', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class LogService:
+    """Runs in the log server (Python). Participants and the coordinator send log entries;
+    the management client asks for a report of how much training happened and improved.
+    """
+
+    @staticmethod
+    def SendLog(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/sscfederated.LogService/SendLog',
+            federated__learning__pb2.LogEntry.SerializeToString,
+            federated__learning__pb2.LogAck.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTrainingReport(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/sscfederated.LogService/GetTrainingReport',
+            federated__learning__pb2.TrainingReportRequest.SerializeToString,
+            federated__learning__pb2.TrainingReport.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)

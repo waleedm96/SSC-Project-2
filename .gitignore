@@ -10,3 +10,10 @@ phase1/diagrams/
 # test files - kept locally, not pushed
 test_*.py
 phase2/nodejs/test/
+phase2/java/src/test/
+
+# build output
+target/
+
+# training logs written by the log server
+phase2/python/logs/

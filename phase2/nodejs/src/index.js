@@ -9,6 +9,7 @@ const { loadConfig, ConfigError, USAGE } = require("./config");
 const { interviewInTerminal } = require("./interactive");
 const { createLogger } = require("./logger");
 const { CoordinatorClient } = require("./coordinatorClient");
+const { LogClient } = require("./logClient");
 const { LocalTrainer } = require("./trainer");
 const { Participant } = require("./participant");
 
@@ -39,7 +40,11 @@ async function main() {
 
   const logger = createLogger(config.name);
   const coordinator = new CoordinatorClient(config.address, { rpcTimeoutMs: config.rpcTimeoutMs });
+  const logClient = config.logServer
+    ? new LogClient(config.logServer, { source: config.name, language: "Node.js", logger })
+    : null;
   const participant = new Participant({
+    logClient,
     name: config.name,
     trainer: new LocalTrainer(config.localData),
     coordinator,
@@ -58,7 +63,8 @@ async function main() {
   process.once("SIGTERM", shutdown);
 
   try {
-    logger.info(`starting with ${config.localData.length} samples`);
+    logger.info(`starting with ${config.localData.length} samples, `
+      + `sending logs to ${config.logServer || "nowhere (logging off)"}`);
     await participant.start();   // start the service + register
     await participant.stopped;   // then serve training tasks until Ctrl+C
   } catch (err) {
