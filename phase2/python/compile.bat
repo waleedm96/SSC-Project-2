@@ -1,1 +1,2 @@
-python -m grpc_tools.protoc -I../proto --python_out=. --pyi_out=. --grpc_python_out=. ../proto/federated_learning.proto                                                      
+python -m grpc_tools.protoc -I../proto --python_out=. --pyi_out=. --grpc_python_out=. ../proto/federated_learning.proto
+protoc --proto_path=./proto/federated_learning.proto --java_out=./java/src/main/java/org/example/ 
