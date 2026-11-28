@@ -4,11 +4,28 @@
 //   3. wait - the coordinator calls SendTrainingTask for every round
 // The local data never leaves this program; only the result is returned.
 
+const dgram = require("node:dgram");
 const grpc = require("@grpc/grpc-js");
 const { loadProto } = require("./coordinatorClient");
 
 // errors that mean "the coordinator cannot be reached right now" -> wait and try again
 const CONNECTION_ERRORS = new Set([grpc.status.UNAVAILABLE, grpc.status.DEADLINE_EXCEEDED]);
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
+
+/** The IP address this computer uses to reach targetHost (127.0.0.1 if it is this computer). */
+function ownIpTowards(targetHost) {
+  if (LOCAL_HOSTS.has(targetHost)) return Promise.resolve("127.0.0.1");
+  return new Promise((resolve) => {
+    const probe = dgram.createSocket("udp4");
+    probe.on("error", () => { probe.close(); resolve("127.0.0.1"); });
+    // no packet is sent; connecting only picks the right network card
+    probe.connect(9, targetHost, () => {
+      const ip = probe.address().address;
+      probe.close();
+      resolve(ip);
+    });
+  });
+}
 
 class Participant {
   /**
@@ -23,7 +40,7 @@ class Participant {
    * @param {number} [options.maxRetryDelayMs] longest wait between registration attempts
    * @param {object} [options.logClient]      LogClient that sends training logs to the log server (optional)
    */
-  constructor({ name, trainer, coordinator, logger, host = "127.0.0.1", port = 0,
+  constructor({ name, trainer, coordinator, logger, host = "auto", port = 0,
                 retryDelayMs = 1000, maxRetryDelayMs = 10000, logClient = null, proto = loadProto() }) {
     this.name = name;
     this._trainer = trainer;
@@ -58,11 +75,15 @@ class Participant {
     this._server.addService(this._proto.ParticipantService.service, {
       SendTrainingTask: (call, callback) => this._onTrainingTask(call.request, callback),
     });
+    // the address we tell the coordinator, so it can call us back with training tasks
+    const coordinatorHost = this._coordinator.address.slice(0, this._coordinator.address.lastIndexOf(":"));
+    const advertised = this._host === "auto" ? await ownIpTowards(coordinatorHost) : this._host;
+    const bindHost = LOCAL_HOSTS.has(advertised) ? "127.0.0.1" : "0.0.0.0";   // 0.0.0.0 = reachable from other computers
     const port = await new Promise((resolve, reject) =>
-      this._server.bindAsync(`${this._host}:${this._port}`, grpc.ServerCredentials.createInsecure(),
-        (err, boundPort) => (err ? reject(new Error(`Cannot listen on ${this._host}:${this._port}: ${err.message}`))
+      this._server.bindAsync(`${bindHost}:${this._port}`, grpc.ServerCredentials.createInsecure(),
+        (err, boundPort) => (err ? reject(new Error(`Cannot listen on ${bindHost}:${this._port}: ${err.message}`))
                                  : resolve(boundPort))));
-    this.address = `${this._host}:${port}`;
+    this.address = `${advertised}:${port}`;
     this._log.info(`ParticipantService listening on ${this.address}`);
     return this.address;
   }
@@ -143,4 +164,4 @@ class Participant {
   }
 }
 
-module.exports = { Participant };
+module.exports = { Participant, ownIpTowards };

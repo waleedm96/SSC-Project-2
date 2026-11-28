@@ -13,11 +13,18 @@ public record Config(String name, List<Double> data, String coordinator, String 
 
     public static final String DEFAULT_NAME = "Participant C";          // this Java program is Participant C
     public static final String DEFAULT_DATA_FILE = "data/participant-c.json";
-    public static final String DEFAULT_HOST = "127.0.0.1";
+    /** auto = this computer's network IP when the coordinator is on another computer. */
+    public static final String DEFAULT_HOST = "auto";
     public static final String DEFAULT_COORDINATOR =
             System.getenv().getOrDefault("COORDINATOR_ADDRESS", "127.0.0.1:50051");
-    public static final String DEFAULT_LOG_SERVER =
-            System.getenv().getOrDefault("LOG_SERVER_ADDRESS", "127.0.0.1:50052");
+    public static final int LOG_SERVER_PORT = 50052;
+
+    /** LOG_SERVER_ADDRESS if set, otherwise the coordinator's computer on port 50052. */
+    public static String defaultLogServer(String coordinator) {
+        String fromEnv = System.getenv("LOG_SERVER_ADDRESS");
+        if (fromEnv != null && !fromEnv.isBlank()) return fromEnv;
+        return coordinator.substring(0, coordinator.lastIndexOf(':')) + ":" + LOG_SERVER_PORT;
+    }
 
     private static final Pattern ADDRESS = Pattern.compile("^[^\\s:]+:\\d+$");
 
@@ -32,11 +39,12 @@ public record Config(String name, List<Double> data, String coordinator, String 
             "  -f, --data-file <file>     local data as a JSON array file (default " + DEFAULT_DATA_FILE + ")",
             "  -c, --coordinator <addr>   coordinator host:port (default " + DEFAULT_COORDINATOR
                     + ", env COORDINATOR_ADDRESS)",
-            "      --host <host>          host the coordinator uses to reach this participant (default "
-                    + DEFAULT_HOST + ")",
+            "      --host <ip>            IP the coordinator uses to reach this participant",
+            "                             (default auto = this computer's network IP when the coordinator is remote)",
             "  -p, --port <port>          port of this participant's service (default 0 = any free port)",
             "  -l, --log-server <addr>    log server host:port, or \"none\" to turn logging off",
-            "                             (default " + DEFAULT_LOG_SERVER + ", env LOG_SERVER_ADDRESS)",
+            "                             (default: the coordinator's computer, port " + LOG_SERVER_PORT
+                    + "; env LOG_SERVER_ADDRESS)",
             "  -h, --help                 show this help");
 
     public Config {
@@ -51,7 +59,7 @@ public record Config(String name, List<Double> data, String coordinator, String 
         String coordinator = DEFAULT_COORDINATOR;
         String host = DEFAULT_HOST;
         int port = 0;
-        String logServer = DEFAULT_LOG_SERVER;
+        String logServer = null;
 
         for (int i = 0; i < args.length; i++) {
             String option = args[i];
@@ -73,6 +81,7 @@ public record Config(String name, List<Double> data, String coordinator, String 
         List<Double> data = dataText != null
                 ? parseDataList(dataText)
                 : readDataFile(dataFile != null ? dataFile : DEFAULT_DATA_FILE, baseDir);
+        if (logServer == null) logServer = defaultLogServer(checkAddress(coordinator));
         if (logServer.equalsIgnoreCase("none")) logServer = "";
         else checkAddress(logServer);
         return new Config(name, data, checkAddress(coordinator), host, port, logServer);

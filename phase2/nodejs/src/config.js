@@ -8,9 +8,9 @@ const DEFAULTS = Object.freeze({
   name: "Participant A",                  // this Node.js program is Participant A
   dataFile: "data/participant-a.json",
   address: "127.0.0.1:50051",             // the coordinator
-  host: "127.0.0.1",                      // where the coordinator can reach this participant
+  host: "auto",                           // auto = this computer's network IP if the coordinator is remote
   port: 0,                                // 0 = any free port
-  logServer: "127.0.0.1:50052",           // where training logs are sent
+  logServerPort: 50052,                   // log server = the coordinator's computer, this port
   rpcTimeoutMs: 5000,
   maxRetryDelayMs: 10000,
 });
@@ -24,10 +24,12 @@ Options:
   -d, --data <list>          local data as comma-separated numbers, e.g. 8,10,12
   -f, --data-file <file>     local data as a JSON array file, e.g. data/participant-a.json
   -a, --address <host:port>  coordinator address (default ${DEFAULTS.address}, env COORDINATOR_ADDRESS)
-      --host <host>          host the coordinator uses to reach this participant (default ${DEFAULTS.host})
+      --host <ip>            IP the coordinator uses to reach this participant
+                             (default auto = this computer's network IP when the coordinator is remote)
   -p, --port <port>          port of this participant's service (default 0 = any free port)
   -l, --log-server <addr>    log server host:port, or "none" to turn logging off
-                             (default ${DEFAULTS.logServer}, env LOG_SERVER_ADDRESS)
+                             (default: the coordinator's computer, port ${DEFAULTS.logServerPort};
+                             env LOG_SERVER_ADDRESS)
   -h, --help                 show this help`;
 
 class ConfigError extends Error {}
@@ -63,6 +65,11 @@ function readDataFile(file, cwd) {
     throw new ConfigError(`Data file ${fullPath} is not valid JSON: ${err.message}`);
   }
   return validateData(parsed, fullPath);
+}
+
+/** The log server runs on the coordinator's computer by default. */
+function defaultLogServer(coordinatorAddress) {
+  return `${coordinatorAddress.slice(0, coordinatorAddress.lastIndexOf(":"))}:${DEFAULTS.logServerPort}`;
 }
 
 function parsePort(text) {
@@ -107,7 +114,8 @@ function loadConfig(argv = process.argv.slice(2), env = process.env, cwd = proce
   else if (values["data-file"]) localData = readDataFile(values["data-file"], cwd);
   else throw new ConfigError("Local data is required (--data or --data-file)");
 
-  let logServer = values["log-server"] || env.LOG_SERVER_ADDRESS || DEFAULTS.logServer;
+  const address = values.address || env.COORDINATOR_ADDRESS || DEFAULTS.address;
+  let logServer = values["log-server"] || env.LOG_SERVER_ADDRESS || defaultLogServer(address);
   if (logServer.toLowerCase() === "none") logServer = "";
   else if (!/^[^\s:]+:\d+$/.test(logServer)) {
     throw new ConfigError(`--log-server "${logServer}" is not a host:port address (or "none")`);
@@ -118,7 +126,7 @@ function loadConfig(argv = process.argv.slice(2), env = process.env, cwd = proce
     logServer,
     name,
     localData: Object.freeze(localData),
-    address: values.address || env.COORDINATOR_ADDRESS || DEFAULTS.address,
+    address,
     host: values.host || DEFAULTS.host,
     port: values.port !== undefined ? parsePort(values.port) : DEFAULTS.port,
     rpcTimeoutMs: DEFAULTS.rpcTimeoutMs,
@@ -126,4 +134,4 @@ function loadConfig(argv = process.argv.slice(2), env = process.env, cwd = proce
   });
 }
 
-module.exports = { loadConfig, parseDataList, readDataFile, ConfigError, USAGE, DEFAULTS };
+module.exports = { loadConfig, defaultLogServer, parseDataList, readDataFile, ConfigError, USAGE, DEFAULTS };

@@ -18,3 +18,6 @@ target/
 
 # training logs written by the log server
 phase2/python/logs/
+
+# presentation - kept local, not pushed
+Presentation slides/

@@ -152,6 +152,55 @@ Samples processed  : 27
 
 Press **Ctrl+C** in each terminal, or choose `0` in the CLI.
 
+## Run on several computers
+
+The steps above run everything on one computer. To run the server on one computer and the participants on others:
+
+### 1. Server computer: start the log server and the coordinator
+
+Use two terminals, both in the `python` folder:
+
+```
+python log_server.py --address 0.0.0.0:50052            # terminal 1
+python coordinator_server.py --address 0.0.0.0:50051    # terminal 2
+```
+
+`0.0.0.0` means "accept connections from other computers". The coordinator prints the address to give to the others:
+
+```
+Other computers connect to 192.168.1.10:50051
+```
+
+### 2. Each participant computer
+
+Start the participant as usual. When it asks for the **coordinator address**, type the server's address
+(for example `192.168.1.10:50051`):
+
+```
+npm start                              # Participant A
+python participant.py                  # Participant B
+java -jar target/participant-c.jar     # Participant C
+```
+
+The participant finds its own network IP and registers it, so the coordinator can send it the training tasks.
+Its logs go to the log server on the same computer as the coordinator (port 50052).
+
+### 3. Management CLI (any computer)
+
+```
+cd python
+python management_client.py 192.168.1.10:50051 192.168.1.10:50052
+```
+
+The first address is the coordinator, the second is the log server.
+
+### Things to check
+
+- All computers must be on the **same network** (for example the same Wi-Fi).
+- **Windows Firewall:** the first time a program starts, Windows asks to allow network access. Click **Allow**
+  on every computer (server and participants).
+- To use a fixed port for a participant, add `--port 6001`.
+
 ## Problems?
 
 | Problem | Fix |
@@ -163,6 +212,7 @@ Press **Ctrl+C** in each terminal, or choose `0` in the CLI.
 | `target/participant-c.jar` not found | Run `mvn -q package` in the `java` folder first (step 2) |
 | `log server ... not reachable - training continues without logs` | Start the log server (step 4). Training still works without it, it just isn't logged |
 | CLI option 5 shows `UNAVAILABLE` | The log server is not running (step 4) |
+| On several computers: a participant is `skipped` or cannot register | Check that the server uses `0.0.0.0`, that all computers are on the same network, and that the firewall allows the programs |
 
 ## Folder structure
 
