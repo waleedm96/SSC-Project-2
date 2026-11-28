@@ -10,6 +10,7 @@ const DEFAULTS = Object.freeze({
   address: "127.0.0.1:50051",             // the coordinator
   host: "127.0.0.1",                      // where the coordinator can reach this participant
   port: 0,                                // 0 = any free port
+  logServer: "127.0.0.1:50052",           // where training logs are sent
   rpcTimeoutMs: 5000,
   maxRetryDelayMs: 10000,
 });
@@ -25,6 +26,8 @@ Options:
   -a, --address <host:port>  coordinator address (default ${DEFAULTS.address}, env COORDINATOR_ADDRESS)
       --host <host>          host the coordinator uses to reach this participant (default ${DEFAULTS.host})
   -p, --port <port>          port of this participant's service (default 0 = any free port)
+  -l, --log-server <addr>    log server host:port, or "none" to turn logging off
+                             (default ${DEFAULTS.logServer}, env LOG_SERVER_ADDRESS)
   -h, --help                 show this help`;
 
 class ConfigError extends Error {}
@@ -82,6 +85,7 @@ function loadConfig(argv = process.argv.slice(2), env = process.env, cwd = proce
         address: { type: "string", short: "a" },
         host: { type: "string" },
         port: { type: "string", short: "p" },
+        "log-server": { type: "string", short: "l" },
         help: { type: "boolean", short: "h" },
       },
       strict: true,
@@ -103,8 +107,15 @@ function loadConfig(argv = process.argv.slice(2), env = process.env, cwd = proce
   else if (values["data-file"]) localData = readDataFile(values["data-file"], cwd);
   else throw new ConfigError("Local data is required (--data or --data-file)");
 
+  let logServer = values["log-server"] || env.LOG_SERVER_ADDRESS || DEFAULTS.logServer;
+  if (logServer.toLowerCase() === "none") logServer = "";
+  else if (!/^[^\s:]+:\d+$/.test(logServer)) {
+    throw new ConfigError(`--log-server "${logServer}" is not a host:port address (or "none")`);
+  }
+
   return Object.freeze({
     help: false,
+    logServer,
     name,
     localData: Object.freeze(localData),
     address: values.address || env.COORDINATOR_ADDRESS || DEFAULTS.address,

@@ -7,7 +7,7 @@ to show that gRPC connects them all:
 |-------------|----------|--------------|
 | **A** | **Node.js (this folder)** | 8, 10, 12 |
 | B | Python (`../python/participant.py`) | 18, 20, 22 |
-| C | Java | 28, 30, 32 |
+| C | Java (`../java`) | 28, 30, 32 |
 
 It talks to the Python Coordinator Service over gRPC,
 using the shared contract in [`../proto/federated_learning.proto`](../proto/federated_learning.proto).

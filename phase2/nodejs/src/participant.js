@@ -21,13 +21,15 @@ class Participant {
    * @param {number} [options.port]           port of our service (0 = any free port)
    * @param {number} [options.retryDelayMs]   first wait after a failed registration
    * @param {number} [options.maxRetryDelayMs] longest wait between registration attempts
+   * @param {object} [options.logClient]      LogClient that sends training logs to the log server (optional)
    */
   constructor({ name, trainer, coordinator, logger, host = "127.0.0.1", port = 0,
-                retryDelayMs = 1000, maxRetryDelayMs = 10000, proto = loadProto() }) {
+                retryDelayMs = 1000, maxRetryDelayMs = 10000, logClient = null, proto = loadProto() }) {
     this.name = name;
     this._trainer = trainer;
     this._coordinator = coordinator;
     this._log = logger;
+    this._logClient = logClient;
     this._host = host;
     this._port = port;
     this._retryDelayMs = retryDelayMs;
@@ -73,6 +75,7 @@ class Participant {
         await this._coordinator.register(this.name, this.address);
         this.registered = true;
         this._log.info(`registered with the coordinator at ${this._coordinator.address} - waiting for training tasks`);
+        if (this._logClient) this._logClient.send("PARTICIPANT_REGISTERED", { source_address: this.address });
         return true;
       } catch (err) {
         if (!CONNECTION_ERRORS.has(err.code)) {
@@ -93,9 +96,18 @@ class Participant {
       return callback({ code: grpc.status.INVALID_ARGUMENT, details: "Task must have a job_id and a round >= 1" });
     }
     this._log.info(`received ${task.job_id} round ${task.round} (global weight = ${task.global_weight})`);
+    const started = process.hrtime.bigint();
     const { localWeight, numSamples } = this._trainer.train(task);
+    const durationMs = Number(process.hrtime.bigint() - started) / 1e6;
     this.roundsTrained += 1;
     this._log.info(`trained on ${numSamples} samples -> local weight = ${localWeight}`);
+    if (this._logClient) {
+      this._logClient.send("TRAINING_DONE", {
+        source_address: this.address, job_id: task.job_id, round: task.round,
+        global_weight: task.global_weight, local_weight: localWeight,
+        num_samples: numSamples, duration_ms: durationMs,
+      });
+    }
 
     // only the result leaves the participant, never the data
     return callback(null, {
@@ -118,6 +130,7 @@ class Participant {
       this._server = null;
     }
     this._log.info(`stopped after ${this.roundsTrained} round(s)`);
+    if (this._logClient) await this._logClient.close(); // sends the last logs first
     this._resolveStopped();
     return this.stopped;
   }

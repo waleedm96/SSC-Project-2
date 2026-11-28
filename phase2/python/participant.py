@@ -25,6 +25,7 @@ import grpc
 
 import federated_learning_pb2 as pb
 import federated_learning_pb2_grpc as pb_grpc
+from log_client import DEFAULT_LOG_SERVER, LogClient
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -121,9 +122,10 @@ class LocalTrainer:
 class ParticipantServicer(pb_grpc.ParticipantServiceServicer):
     """Answers the coordinator's SendTrainingTask calls."""
 
-    def __init__(self, trainer: LocalTrainer, logger: Logger):
+    def __init__(self, trainer: LocalTrainer, logger: Logger, log_client: LogClient = None):
         self._trainer = trainer
         self._log = logger
+        self._log_client = log_client     # sends training logs to the log server (optional)
         self.address = ""                 # set once the server is bound to a port
         self.rounds_trained = 0
 
@@ -133,9 +135,15 @@ class ParticipantServicer(pb_grpc.ParticipantServiceServicer):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Task must have a job_id and a round >= 1")
 
         self._log.info(f"received {task.job_id} round {task.round} (global weight = {task.global_weight})")
+        started = time.perf_counter()
         local_weight, num_samples = self._trainer.train(task)
+        duration_ms = (time.perf_counter() - started) * 1000
         self.rounds_trained += 1
         self._log.info(f"trained on {num_samples} samples -> local weight = {local_weight}")
+        if self._log_client is not None:
+            self._log_client.send(pb.TRAINING_DONE, source_address=self.address, job_id=task.job_id,
+                                  round=task.round, global_weight=task.global_weight,
+                                  local_weight=local_weight, num_samples=num_samples, duration_ms=duration_ms)
 
         # only the result leaves the participant, never the data
         return pb.TrainingResult(job_id=task.job_id, participant_id=self.address, round=task.round,
@@ -147,7 +155,8 @@ class ParticipantServicer(pb_grpc.ParticipantServiceServicer):
 class Participant:
     def __init__(self, name: str, trainer: LocalTrainer, coordinator_address: str,
                  host: str = DEFAULT_HOST, port: int = 0, logger: Logger = None,
-                 rpc_timeout_s: float = RPC_TIMEOUT_S, max_retry_delay_s: float = MAX_RETRY_DELAY_S):
+                 rpc_timeout_s: float = RPC_TIMEOUT_S, max_retry_delay_s: float = MAX_RETRY_DELAY_S,
+                 log_server: str = DEFAULT_LOG_SERVER):
         self.name = name
         self.coordinator_address = coordinator_address
         self._host = host
@@ -157,7 +166,10 @@ class Participant:
         self._max_retry_delay_s = max_retry_delay_s
         self._stop = threading.Event()
         self._server = None
-        self.servicer = ParticipantServicer(trainer, self._log)
+        # log_server=None or "" turns logging to the log server off
+        self._log_client = (LogClient(log_server, source=name, language="Python", warn=self._log.warn)
+                            if log_server else None)
+        self.servicer = ParticipantServicer(trainer, self._log, self._log_client)
         self.address = ""
         self.registered = False
 
@@ -186,6 +198,8 @@ class Participant:
                 self.registered = True
                 self._log.info(f"registered with the coordinator at {self.coordinator_address} "
                                f"- waiting for training tasks")
+                if self._log_client is not None:
+                    self._log_client.send(pb.PARTICIPANT_REGISTERED, source_address=self.address)
                 return True
             except grpc.RpcError as error:
                 if error.code() not in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED):
@@ -215,6 +229,9 @@ class Participant:
             self._server.stop(grace=1).wait()
             self._server = None
             self._log.info(f"stopped after {self.servicer.rounds_trained} round(s)")
+        if self._log_client is not None:
+            self._log_client.close()          # sends the last logs first
+            self._log_client = None
 
 
 # ---------------------------------------------------------------- configuration
@@ -263,7 +280,8 @@ def interview(ask=input, out=print):
     if ask("Register with the coordinator now? [Y/n]: ").strip().lower() in ("n", "no"):
         return None
     out("")
-    return {"name": name, "data": data, "coordinator": coordinator, "host": DEFAULT_HOST, "port": 0}
+    return {"name": name, "data": data, "coordinator": coordinator, "host": DEFAULT_HOST, "port": 0,
+            "log_server": DEFAULT_LOG_SERVER}
 
 
 def port_number(text: str) -> int:
@@ -288,6 +306,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"host the coordinator uses to reach this participant (default {DEFAULT_HOST})")
     parser.add_argument("-p", "--port", type=port_number, default=0,
                         help="port of this participant's service (default 0 = any free port)")
+    parser.add_argument("-l", "--log-server", default=DEFAULT_LOG_SERVER,
+                        help=f"log server host:port, or 'none' to turn logging off "
+                             f"(default {DEFAULT_LOG_SERVER}, env LOG_SERVER_ADDRESS)")
     return parser
 
 
@@ -295,8 +316,11 @@ def config_from_args(args) -> dict:
     data = parse_data_list(args.data) if args.data else read_data_file(args.data_file or DEFAULT_DATA_FILE)
     if not ADDRESS_PATTERN.match(args.coordinator):
         raise ConfigError(f'--coordinator "{args.coordinator}" is not a host:port address')
+    log_server = "" if args.log_server.lower() == "none" else args.log_server
+    if log_server and not ADDRESS_PATTERN.match(log_server):
+        raise ConfigError(f'--log-server "{args.log_server}" is not a host:port address (or "none")')
     return {"name": (args.name or DEFAULT_NAME).strip() or DEFAULT_NAME, "data": data,
-            "coordinator": args.coordinator, "host": args.host, "port": args.port}
+            "coordinator": args.coordinator, "host": args.host, "port": args.port, "log_server": log_server}
 
 
 def main(argv=None) -> int:
@@ -312,8 +336,10 @@ def main(argv=None) -> int:
 
         logger = Logger(config["name"])
         participant = Participant(config["name"], LocalTrainer(config["data"]), config["coordinator"],
-                                  host=config["host"], port=config["port"], logger=logger)
-        logger.info(f"starting with {len(config['data'])} samples")
+                                  host=config["host"], port=config["port"], logger=logger,
+                                  log_server=config["log_server"])
+        logs_to = config["log_server"] or "nowhere (logging off)"
+        logger.info(f"starting with {len(config['data'])} samples, sending logs to {logs_to}")
         participant.run()
         return 0
     except ConfigError as error:
