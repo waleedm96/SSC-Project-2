@@ -12,6 +12,8 @@ import io.grpc.StatusRuntimeException;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 
 import java.io.IOException;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -70,17 +72,37 @@ public class Participant {
     public boolean isRegistered() { return registered; }
     public int roundsTrained() { return service.roundsTrained(); }
 
+    static boolean isLocal(String host) {
+        return host.equals("127.0.0.1") || host.equals("localhost");
+    }
+
+    /** The IP address this computer uses to reach targetHost (127.0.0.1 if it is this computer). */
+    static String ownIpTowards(String targetHost) {
+        if (isLocal(targetHost)) return "127.0.0.1";
+        try (DatagramSocket probe = new DatagramSocket()) {
+            probe.connect(InetAddress.getByName(targetHost), 9);   // no packet is sent; it only picks the network card
+            String ip = probe.getLocalAddress().getHostAddress();
+            return ip.equals("0.0.0.0") ? "127.0.0.1" : ip;
+        } catch (IOException e) {
+            return "127.0.0.1";
+        }
+    }
+
     /** Starts the ParticipantService. Port 0 means: let the system pick a free port. */
     public String startServer() throws ConfigException {
+        // the address we tell the coordinator, so it can call us back with training tasks
+        String coordinatorHost = coordinatorAddress.substring(0, coordinatorAddress.lastIndexOf(':'));
+        String advertised = host.equals("auto") ? ownIpTowards(coordinatorHost) : host;
+        String bindHost = isLocal(advertised) ? "127.0.0.1" : "0.0.0.0";   // 0.0.0.0 = reachable from other computers
         try {
-            server = NettyServerBuilder.forAddress(new InetSocketAddress(host, port))
+            server = NettyServerBuilder.forAddress(new InetSocketAddress(bindHost, port))
                     .addService(service)
                     .build()
                     .start();
         } catch (IOException e) {
-            throw new ConfigException("Cannot listen on " + host + ":" + port + " (" + e.getMessage() + ")");
+            throw new ConfigException("Cannot listen on " + bindHost + ":" + port + " (" + e.getMessage() + ")");
         }
-        address = host + ":" + server.getPort();
+        address = advertised + ":" + server.getPort();
         service.setAddress(address);
         log.info("ParticipantService listening on " + address);
         return address;

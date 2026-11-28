@@ -174,7 +174,9 @@ def create_server(address: str = ADDRESS, store: LogStore = None) -> grpc.Server
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Log Server of the federated learning framework.")
-    parser.add_argument("-a", "--address", default=ADDRESS, help=f"host:port to listen on (default {ADDRESS})")
+    parser.add_argument("-a", "--address", default=ADDRESS,
+                        help=f"host:port to listen on (default {ADDRESS} = this computer only; "
+                             f"use 0.0.0.0:50052 so participants on other computers can send logs)")
     parser.add_argument("--file", default=LOG_FILE, help="where the logs are stored (JSON Lines)")
     parser.add_argument("--reset", action="store_true", help="delete the stored logs before starting")
     args = parser.parse_args()
@@ -184,6 +186,9 @@ def main() -> None:
     server.start()
     log(f"Log Service started on {args.address} - {len(store.all())} stored log entries in {store.path} "
         f"(Ctrl+C to stop)")
+    if args.address.startswith("0.0.0.0:"):
+        from coordinator_server import network_ip
+        log(f"Other computers send logs to {network_ip()}:{args.address.split(':')[1]}")
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:

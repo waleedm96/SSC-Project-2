@@ -64,7 +64,7 @@ public class Interview {
         confirm = confirm.trim().toLowerCase(Locale.ROOT);
         if (confirm.equals("n") || confirm.equals("no")) return null;
         out.accept("");
-        return new Config(name, data, coordinator, Config.DEFAULT_HOST, 0, Config.DEFAULT_LOG_SERVER);
+        return new Config(name, data, coordinator, Config.DEFAULT_HOST, 0, Config.defaultLogServer(coordinator));
     }
 
     private <T> T askUntilValid(String question, Check<T> check) {

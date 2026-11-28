@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -25,14 +26,37 @@ import grpc
 
 import federated_learning_pb2 as pb
 import federated_learning_pb2_grpc as pb_grpc
-from log_client import DEFAULT_LOG_SERVER, LogClient
+from log_client import LogClient
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 DEFAULT_NAME = "Participant B"                                   # this Python program is Participant B
 DEFAULT_DATA_FILE = os.path.join("data", "participant-b.json")
 DEFAULT_COORDINATOR = os.environ.get("COORDINATOR_ADDRESS", "127.0.0.1:50051")
-DEFAULT_HOST = "127.0.0.1"
+DEFAULT_HOST = "auto"        # auto = this computer's network IP when the coordinator is on another computer
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+LOG_SERVER_PORT = 50052
+
+
+def host_of(address: str) -> str:
+    return address.rsplit(":", 1)[0]
+
+
+def own_ip_towards(target_host: str) -> str:
+    """The IP address this computer uses to reach target_host (127.0.0.1 if it is this computer)."""
+    if target_host in LOCAL_HOSTS:
+        return "127.0.0.1"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect((target_host, 9))      # no packet is sent; it only picks the right network card
+            return probe.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def default_log_server(coordinator: str) -> str:
+    """LOG_SERVER_ADDRESS if set, otherwise the coordinator's computer on port 50052."""
+    return os.environ.get("LOG_SERVER_ADDRESS") or f"{host_of(coordinator)}:{LOG_SERVER_PORT}"
 RPC_TIMEOUT_S = 5.0
 MAX_RETRY_DELAY_S = 10.0
 
@@ -156,7 +180,7 @@ class Participant:
     def __init__(self, name: str, trainer: LocalTrainer, coordinator_address: str,
                  host: str = DEFAULT_HOST, port: int = 0, logger: Logger = None,
                  rpc_timeout_s: float = RPC_TIMEOUT_S, max_retry_delay_s: float = MAX_RETRY_DELAY_S,
-                 log_server: str = DEFAULT_LOG_SERVER):
+                 log_server: str = "auto"):
         self.name = name
         self.coordinator_address = coordinator_address
         self._host = host
@@ -166,7 +190,9 @@ class Participant:
         self._max_retry_delay_s = max_retry_delay_s
         self._stop = threading.Event()
         self._server = None
-        # log_server=None or "" turns logging to the log server off
+        # log_server=None or "" turns logging to the log server off; "auto" = coordinator's computer
+        if log_server == "auto":
+            log_server = default_log_server(coordinator_address)
         self._log_client = (LogClient(log_server, source=name, language="Python", warn=self._log.warn)
                             if log_server else None)
         self.servicer = ParticipantServicer(trainer, self._log, self._log_client)
@@ -177,11 +203,15 @@ class Participant:
         """Starts the ParticipantService. Port 0 means: let the system pick a free port."""
         self._server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
         pb_grpc.add_ParticipantServiceServicer_to_server(self.servicer, self._server)
-        port = self._server.add_insecure_port(f"{self._host}:{self._port}")
+        # the address we tell the coordinator, so it can call us back with training tasks
+        advertised = (own_ip_towards(host_of(self.coordinator_address)) if self._host == "auto"
+                      else self._host)
+        bind_host = "127.0.0.1" if advertised in LOCAL_HOSTS else "0.0.0.0"   # 0.0.0.0 = reachable from other computers
+        port = self._server.add_insecure_port(f"{bind_host}:{self._port}")
         if port == 0:
-            raise ConfigError(f"Cannot listen on {self._host}:{self._port} (port already in use?)")
+            raise ConfigError(f"Cannot listen on {bind_host}:{self._port} (port already in use?)")
         self._server.start()
-        self.address = self.servicer.address = f"{self._host}:{port}"
+        self.address = self.servicer.address = f"{advertised}:{port}"
         self._log.info(f"ParticipantService listening on {self.address}")
         return self.address
 
@@ -281,7 +311,7 @@ def interview(ask=input, out=print):
         return None
     out("")
     return {"name": name, "data": data, "coordinator": coordinator, "host": DEFAULT_HOST, "port": 0,
-            "log_server": DEFAULT_LOG_SERVER}
+            "log_server": default_log_server(coordinator)}
 
 
 def port_number(text: str) -> int:
@@ -303,12 +333,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-c", "--coordinator", default=DEFAULT_COORDINATOR,
                         help=f"coordinator host:port (default {DEFAULT_COORDINATOR}, env COORDINATOR_ADDRESS)")
     parser.add_argument("--host", default=DEFAULT_HOST,
-                        help=f"host the coordinator uses to reach this participant (default {DEFAULT_HOST})")
+                        help="IP the coordinator uses to reach this participant (default: auto = this "
+                             "computer's network IP when the coordinator is on another computer)")
     parser.add_argument("-p", "--port", type=port_number, default=0,
                         help="port of this participant's service (default 0 = any free port)")
-    parser.add_argument("-l", "--log-server", default=DEFAULT_LOG_SERVER,
+    parser.add_argument("-l", "--log-server", default=None,
                         help=f"log server host:port, or 'none' to turn logging off "
-                             f"(default {DEFAULT_LOG_SERVER}, env LOG_SERVER_ADDRESS)")
+                             f"(default: the coordinator's computer, port {LOG_SERVER_PORT}; env LOG_SERVER_ADDRESS)")
     return parser
 
 
@@ -316,7 +347,8 @@ def config_from_args(args) -> dict:
     data = parse_data_list(args.data) if args.data else read_data_file(args.data_file or DEFAULT_DATA_FILE)
     if not ADDRESS_PATTERN.match(args.coordinator):
         raise ConfigError(f'--coordinator "{args.coordinator}" is not a host:port address')
-    log_server = "" if args.log_server.lower() == "none" else args.log_server
+    log_server = args.log_server or default_log_server(args.coordinator)
+    log_server = "" if log_server.lower() == "none" else log_server
     if log_server and not ADDRESS_PATTERN.match(log_server):
         raise ConfigError(f'--log-server "{args.log_server}" is not a host:port address (or "none")')
     return {"name": (args.name or DEFAULT_NAME).strip() or DEFAULT_NAME, "data": data,

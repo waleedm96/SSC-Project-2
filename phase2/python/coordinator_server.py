@@ -5,6 +5,8 @@ When a job is started, the coordinator sends each round's task to every particip
 (SendTrainingTask), collects the results and aggregates them with FedAvg.
 """
 
+import argparse
+import socket
 import threading
 import time
 from concurrent import futures
@@ -222,15 +224,38 @@ def create_server(address: str = ADDRESS, task_timeout_s: float = TASK_TIMEOUT_S
                                warn=lambda message: log(f"WARN: {message}"))
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
     pb_grpc.add_CoordinatorServiceServicer_to_server(CoordinatorServicer(task_timeout_s, log_client), server)
-    server.add_insecure_port(address)
+    if server.add_insecure_port(address) == 0:
+        raise RuntimeError(f"Cannot listen on {address} (port already in use?)")
     return server
 
 
+def network_ip() -> str:
+    """The IP address of this computer on the local network (what other computers should use)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("8.8.8.8", 80))        # no packet is sent; it only picks the right network card
+            return probe.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
 def serve() -> None:
-    server = create_server()
+    parser = argparse.ArgumentParser(description="Coordinator Service of the federated learning framework.")
+    parser.add_argument("-a", "--address", default=ADDRESS,
+                        help=f"host:port to listen on (default {ADDRESS} = this computer only; "
+                             f"use 0.0.0.0:50051 so participants on other computers can connect)")
+    parser.add_argument("-l", "--log-server", default=DEFAULT_LOG_SERVER,
+                        help=f"log server host:port, or 'none' to turn logging off (default {DEFAULT_LOG_SERVER})")
+    args = parser.parse_args()
+    log_server = None if args.log_server.lower() == "none" else args.log_server
+
+    server = create_server(args.address, log_address=log_server)
     server.start()
-    log(f"Coordinator Service started on {ADDRESS}, sending logs to {DEFAULT_LOG_SERVER} "
+    log(f"Coordinator Service started on {args.address}, sending logs to {log_server or 'nowhere (logging off)'} "
         f"- waiting for requests (Ctrl+C to stop)")
+    if args.address.startswith("0.0.0.0:"):
+        port = args.address.split(":")[1]
+        log(f"Other computers connect to {network_ip()}:{port}")
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:
