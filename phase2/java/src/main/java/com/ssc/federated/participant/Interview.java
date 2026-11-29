@@ -6,7 +6,11 @@ import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-/** Interactive setup: asks for the name, local data and coordinator address (like participants A and B). */
+/**
+ * Interactive setup: asks for the name and local data (like participants A and B).
+ * The coordinator address is configuration, not a question: COORDINATOR_ADDRESS
+ * (set automatically in Codespaces) or 127.0.0.1:50051.
+ */
 public class Interview {
 
     /** Asks one question and returns the answer (null when the input has ended). */
@@ -49,9 +53,7 @@ public class Interview {
                 });
         if (data == null) return null;
 
-        String coordinator = askUntilValid("Coordinator address [" + Config.DEFAULT_COORDINATOR + "]: ",
-                answer -> Config.checkAddress(answer.isEmpty() ? Config.DEFAULT_COORDINATOR : answer));
-        if (coordinator == null) return null;
+        String coordinator = Config.DEFAULT_COORDINATOR;
 
         out.accept("");
         out.accept("Summary:");

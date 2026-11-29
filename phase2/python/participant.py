@@ -269,8 +269,11 @@ class Participant:
 ADDRESS_PATTERN = re.compile(r"^[^\s:]+:\d+$")
 
 
-def interview(ask=input, out=print):
-    """Asks for name, data and coordinator address. Returns a config dict, or None if cancelled."""
+def interview(ask=input, out=print, coordinator=None):
+    """Asks for the name and the local data. The coordinator address is configuration, not a question:
+    COORDINATOR_ADDRESS (set automatically in Codespaces) or 127.0.0.1:50051.
+    Returns a config dict, or None if cancelled."""
+    coordinator = coordinator or DEFAULT_COORDINATOR
 
     def ask_until_valid(question, check):
         while True:
@@ -286,11 +289,8 @@ def interview(ask=input, out=print):
             return read_data_file(answer)
         return parse_data_list(answer)
 
-    def check_address(answer):
-        value = answer or DEFAULT_COORDINATOR
-        if not ADDRESS_PATTERN.match(value):
-            raise ConfigError(f'"{value}" is not a host:port address')
-        return value
+    if not ADDRESS_PATTERN.match(coordinator):
+        raise ConfigError(f'Coordinator address "{coordinator}" is not a host:port address')
 
     out("")
     out("===== Federated Learning - Participant setup (Python) =====")
@@ -300,7 +300,6 @@ def interview(ask=input, out=print):
     name = ask_until_valid(f"Participant name [{DEFAULT_NAME}]: ", lambda a: a or DEFAULT_NAME)
     data = ask_until_valid("Local data - numbers separated by commas (e.g. 18,20,22) "
                            f"or a .json file [{DEFAULT_DATA_FILE}]: ", check_data)
-    coordinator = ask_until_valid(f"Coordinator address [{DEFAULT_COORDINATOR}]: ", check_address)
 
     out("")
     out("Summary:")
