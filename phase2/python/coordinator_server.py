@@ -7,6 +7,7 @@ When a job is started, the coordinator sends each round's task to every particip
 
 import argparse
 import socket
+import subprocess
 import threading
 import time
 from concurrent import futures
@@ -239,6 +240,27 @@ def network_ip() -> str:
         return "127.0.0.1"
 
 
+def tailscale_ip():
+    """This computer's Tailscale address (100.x.x.x), or None if Tailscale is not running."""
+    try:
+        result = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    ip = result.stdout.strip().splitlines()[0] if result.returncode == 0 and result.stdout.strip() else ""
+    return ip or None
+
+
+def print_connect_hint(address: str, out=log) -> None:
+    """When listening on 0.0.0.0, show the address other computers / Codespaces should use."""
+    if not address.startswith("0.0.0.0:"):
+        return
+    port = address.split(":")[1]
+    out(f"Other computers on the same network use {network_ip()}:{port}")
+    ts_ip = tailscale_ip()
+    if ts_ip:
+        out(f"Other Codespaces (Tailscale) use {ts_ip}:{port}")
+
+
 def serve() -> None:
     parser = argparse.ArgumentParser(description="Coordinator Service of the federated learning framework.")
     parser.add_argument("-a", "--address", default=ADDRESS,
@@ -253,9 +275,7 @@ def serve() -> None:
     server.start()
     log(f"Coordinator Service started on {args.address}, sending logs to {log_server or 'nowhere (logging off)'} "
         f"- waiting for requests (Ctrl+C to stop)")
-    if args.address.startswith("0.0.0.0:"):
-        port = args.address.split(":")[1]
-        log(f"Other computers connect to {network_ip()}:{port}")
+    print_connect_hint(args.address)
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:

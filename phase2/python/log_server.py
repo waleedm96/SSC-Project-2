@@ -186,9 +186,8 @@ def main() -> None:
     server.start()
     log(f"Log Service started on {args.address} - {len(store.all())} stored log entries in {store.path} "
         f"(Ctrl+C to stop)")
-    if args.address.startswith("0.0.0.0:"):
-        from coordinator_server import network_ip
-        log(f"Other computers send logs to {network_ip()}:{args.address.split(':')[1]}")
+    from coordinator_server import print_connect_hint
+    print_connect_hint(args.address, out=log)
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:
