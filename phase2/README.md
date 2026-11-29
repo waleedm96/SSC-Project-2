@@ -201,6 +201,74 @@ The first address is the coordinator, the second is the log server.
   on every computer (server and participants).
 - To use a fixed port for a participant, add `--port 6001`.
 
+## Run with GitHub Codespaces (each person in their own Codespace)
+
+Every Codespace is a separate computer in the cloud, so they cannot reach each other directly.
+**Tailscale** connects them into one private network: each Codespace gets an address like `100.x.x.x`.
+Everything else (Python, Node.js, Java, Maven, Tailscale and the project's libraries) is installed
+automatically when the Codespace is created (see `.devcontainer/`).
+
+### 1. Once: create a Tailscale key (one person)
+
+1. Create a free account at **tailscale.com**.
+2. Go to **Settings → Keys → Generate auth key**. Turn on **Reusable** and **Ephemeral**, then copy the key.
+3. In GitHub, open the repository: **Settings → Secrets and variables → Codespaces → New repository secret**.
+   Name: `TS_AUTH_KEY`, value: the key. Now every Codespace of this repository can use it.
+
+### 2. Everyone: open a Codespace
+
+On the repository page: **Code → Codespaces → Create codespace on main**.
+The first start takes a few minutes, because everything is installed automatically.
+
+### 3. Everyone: join the Tailscale network
+
+In the Codespace terminal (use your own name):
+
+```
+sudo tailscale up --auth-key=$TS_AUTH_KEY --hostname=waleed
+tailscale ip -4
+```
+
+The second command shows your Tailscale address, for example `100.64.0.5`.
+`tailscale status` lists everyone who has joined.
+
+### 4. Server Codespace: start the log server, the coordinator and the CLI
+
+Three terminals, all in `phase2/python`:
+
+```
+python log_server.py --address 0.0.0.0:50052            # terminal 1
+python coordinator_server.py --address 0.0.0.0:50051    # terminal 2
+python management_client.py                             # terminal 3 (after the participants have joined)
+```
+
+The coordinator prints the address to give to your teammates:
+
+```
+Other Codespaces (Tailscale) use 100.64.0.5:50051
+```
+
+### 5. Teammates' Codespaces: start the participants
+
+Start your participant as usual. When it asks for the **coordinator address**, type the server's
+Tailscale address (for example `100.64.0.5:50051`):
+
+```
+cd phase2/nodejs && npm start                                  # Participant A
+cd phase2/python && python participant.py                      # Participant B
+cd phase2/java && java -jar target/participant-c.jar           # Participant C
+```
+
+The participant finds its own Tailscale address and registers it, so the coordinator can send it the
+training tasks. Its logs go to the log server on the server's Codespace.
+
+### 6. Run a job
+
+In the server's CLI: `1` (all participants should be listed with `100.x` addresses), `2`, `3`, `4`, `5`.
+
+**Test this once before the presentation.** If a participant cannot register or is skipped, check
+`tailscale status` in both Codespaces and `tailscale ping <hostname>` between them.
+
 ## Problems?
 
 | Problem | Fix |
