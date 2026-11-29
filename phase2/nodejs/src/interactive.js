@@ -50,13 +50,9 @@ async function interview({ ask, out, env = process.env, cwd = process.cwd() }) {
       return ["--data", answer];
     });
 
-  const address = await askUntilValid(ask, out, `Coordinator address [${defaultAddress}]: `, (answer) => {
-    const value = answer || defaultAddress;
-    if (!/^[^\s:]+:\d+$/.test(value)) throw new ConfigError(`"${value}" is not a host:port address`);
-    return value;
-  });
-
-  const config = loadConfig(["--name", name, ...dataArgs, "--address", address], env, cwd);
+  // The coordinator address is configuration, not a question:
+  // COORDINATOR_ADDRESS (set automatically in Codespaces) or 127.0.0.1:50051.
+  const config = loadConfig(["--name", name, ...dataArgs, "--address", defaultAddress], env, cwd);
 
   out("");
   out("Summary:");

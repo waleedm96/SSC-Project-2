@@ -173,14 +173,19 @@ Other computers connect to 192.168.1.10:50051
 
 ### 2. Each participant computer
 
-Start the participant as usual. When it asks for the **coordinator address**, type the server's address
-(for example `192.168.1.10:50051`):
+The participant does not ask for the server: like in a real deployment, the coordinator address is
+configuration. Set it once in the terminal (use the server's IP), then start the participant as usual:
 
 ```
+export COORDINATOR_ADDRESS=192.168.1.10:50051          # Linux / macOS
+$env:COORDINATOR_ADDRESS = "192.168.1.10:50051"        # Windows PowerShell
+
 npm start                              # Participant A
 python participant.py                  # Participant B
 java -jar target/participant-c.jar     # Participant C
 ```
+
+(Or pass it as an option: `--coordinator 192.168.1.10:50051`, `--address ...` for Node.js.)
 
 The participant finds its own network IP and registers it, so the coordinator can send it the training tasks.
 Its logs go to the log server on the same computer as the coordinator (port 50052).
@@ -222,36 +227,33 @@ The first start takes a few minutes, because everything is installed automatical
 
 ### 3. Everyone: join the Tailscale network
 
-In the Codespace terminal (use your own name):
+The **server** Codespace must use the name `server` (the participants find it by this name):
 
 ```
-sudo tailscale up --auth-key=$TS_AUTH_KEY --hostname=waleed
-tailscale ip -4
+sudo tailscale up --auth-key=$TS_AUTH_KEY --hostname=server          # server Codespace
+sudo tailscale up --auth-key=$TS_AUTH_KEY --hostname=participant1    # each participant (participant2, ...)
 ```
 
-The second command shows your Tailscale address, for example `100.64.0.5`.
 `tailscale status` lists everyone who has joined.
 
-### 4. Server Codespace: start the log server, the coordinator and the CLI
+### 4. Server Codespace: start the log server and the coordinator
 
-Three terminals, all in `phase2/python`:
+Two terminals, both in `phase2/python`:
 
 ```
 python log_server.py --address 0.0.0.0:50052            # terminal 1
 python coordinator_server.py --address 0.0.0.0:50051    # terminal 2
-python management_client.py                             # terminal 3 (after the participants have joined)
-```
-
-The coordinator prints the address to give to your teammates:
-
-```
-Other Codespaces (Tailscale) use 100.64.0.5:50051
 ```
 
 ### 5. Teammates' Codespaces: start the participants
 
-Start your participant as usual. When it asks for the **coordinator address**, type the server's
-Tailscale address (for example `100.64.0.5:50051`):
+**Open a new terminal** (after joining Tailscale). It finds the server by itself and prints:
+
+```
+Federated learning: coordinator = 100.64.0.5:50051 (Tailscale machine "server")
+```
+
+Then start your participant. It does **not** ask for the server, like in a real deployment:
 
 ```
 cd phase2/nodejs && npm start                                  # Participant A
@@ -259,12 +261,20 @@ cd phase2/python && python participant.py                      # Participant B
 cd phase2/java && java -jar target/participant-c.jar           # Participant C
 ```
 
-The participant finds its own Tailscale address and registers it, so the coordinator can send it the
-training tasks. Its logs go to the log server on the server's Codespace.
+The participant registers its own Tailscale address, so the coordinator can send it the training tasks.
+Its logs go to the log server on the server's Codespace.
 
-### 6. Run a job
+If the line `Federated learning: coordinator = ...` does not appear, the server has not joined Tailscale
+yet: start the server Codespace first, then open a new terminal.
 
-In the server's CLI: `1` (all participants should be listed with `100.x` addresses), `2`, `3`, `4`, `5`.
+### 6. Run a job (server Codespace)
+
+```
+cd phase2/python
+python management_client.py
+```
+
+Then `1` (all participants should be listed with `100.x` addresses), `2`, `3`, `4`, `5`.
 
 **Test this once before the presentation.** If a participant cannot register or is skipped, check
 `tailscale status` in both Codespaces and `tailscale ping <hostname>` between them.
